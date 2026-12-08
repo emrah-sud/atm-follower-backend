@@ -24,4 +24,5 @@ export const TALENTS = {
   zoe:         { tiktok: "zoesalg", instagram: "zoesalg" },
   arwa:        { tiktok: "arwa.ltb", instagram: "arwaa.ltb" },
   fjolla:      { tiktok: "fjollafetinci", instagram: "fjollafetinci" },
+  jarla:       { tiktok: "26jarla", instagram: "26jarla" },
 };
