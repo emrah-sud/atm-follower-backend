@@ -36,18 +36,40 @@ export async function scrapeInstagram(handle) {
   return await scrapeInstagramFree(handle);
 }
 
+// Apify's run-sync endpoint gives up after 300 s, but the actor sometimes sits
+// idle for 5+ minutes before crawling (seen 2026-12-08: 6 min for one profile),
+// so the result was lost. Start the run, then poll it for up to APIFY_MAX_WAIT_MS.
+const APIFY_API = "https://api.apify.com/v2";
+const APIFY_MAX_WAIT_MS = parseInt(process.env.APIFY_MAX_WAIT_MS || "", 10) || 12 * 60 * 1000;
+const APIFY_TERMINAL = new Set(["SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"]);
+
+async function apifyJson(path, init) {
+  const sep = path.includes("?") ? "&" : "?";
+  const res = await fetch(`${APIFY_API}${path}${sep}token=${process.env.APIFY_TOKEN}`, init);
+  if (!res.ok) throw new Error(`apify run failed: ${res.status}`);
+  return res.json();
+}
+
 async function fetchInstagramViaApify(handle) {
   const actorId = encodeURIComponent(process.env.APIFY_ACTOR_ID);
-  const url = `https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?token=${process.env.APIFY_TOKEN}`;
+  const started = Date.now();
 
-  const res = await fetch(url, {
+  let run = (await apifyJson(`/acts/${actorId}/runs?waitForFinish=60`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ usernames: [handle] }),
-  });
+  })).data;
 
-  if (!res.ok) throw new Error(`apify run failed: ${res.status}`);
-  const items = await res.json();
+  while (!APIFY_TERMINAL.has(run.status)) {
+    if (Date.now() - started > APIFY_MAX_WAIT_MS) {
+      throw new Error(`apify run ${run.id} still ${run.status} after ${Math.round((Date.now() - started) / 1000)}s`);
+    }
+    console.log(`[instagram] Apify run for ${handle} still ${run.status} (${Math.round((Date.now() - started) / 1000)}s)...`);
+    run = (await apifyJson(`/actor-runs/${run.id}?waitForFinish=60`)).data;
+  }
+  if (run.status !== "SUCCEEDED") throw new Error(`apify run ${run.id} ended ${run.status}`);
+
+  const items = await apifyJson(`/datasets/${run.defaultDatasetId}/items?clean=true`);
   const item = Array.isArray(items) ? items[0] : null;
   if (!item) throw new Error("apify returned no items");
 
